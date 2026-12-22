@@ -1,0 +1,6 @@
+numpy>=1.24
+Pillow>=10.1
+imageio-ffmpeg>=0.5
+websocket-client>=1.6
+# optional, only for voiceover:
+# edge-tts>=7.0

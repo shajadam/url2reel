@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.DS_Store
+# videos you make: screenshots, storyboards and renders
+*-reel/
+captures/
+out/
