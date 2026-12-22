@@ -194,6 +194,7 @@ MOODS = {
     "uplift": [(47, [59, 62, 66, 71]), (43, [55, 59, 62, 67]), (50, [57, 62, 66, 69]), (45, [57, 61, 64, 69])],
     "bright": [(50, [57, 62, 66, 69]), (45, [57, 61, 64, 69]), (47, [59, 62, 66, 71]), (43, [55, 59, 62, 67])],
     "calm":   [(50, [57, 62, 66, 69]), (47, [59, 62, 66, 71]), (43, [55, 59, 62, 67]), (45, [57, 61, 64, 69])],
+    "deep":   [(38, [57, 62, 65, 69]), (46, [58, 62, 65, 70]), (43, [55, 58, 62, 67]), (45, [57, 60, 64, 69])],     # D minor
 }
 
 def compose(cues, vo_clips):
@@ -204,7 +205,7 @@ def compose(cues, vo_clips):
     BAR0 = float(cues.get("bar0", 1.0))
     mood = cues.get("mood", "uplift")
     chords = MOODS.get(mood, MOODS["uplift"])
-    calm = mood == "calm"
+    calm, deep, silent = mood == "calm", mood == "deep", mood == "none"
     hits = sorted(h for h in cues.get("hits", [0.0]))
     end = float(cues.get("end") or dur - 4)
     drops = [h for h in hits if 3.0 < h < end - 0.5]
@@ -240,7 +241,7 @@ def compose(cues, vo_clips):
         ag = {"intro": 0.45, "groove": 0.55, "break": 0.5, "full": 0.6, "build": 0.6}[sec] * (0.8 if calm else 1)
         step = BEAT / (2 if calm else 4)
         for i, k in enumerate(pat[: (8 if calm else 16)]):
-            add(music, pluck(tones[k] + 12, 0.45, bright=1.3 if sec in ("full", "build") else 0.9), t0 + i * step,
+            add(music, pluck(tones[k] + 12, 0.45, bright=(1.3 if sec in ("full", "build") else 0.9) * (0.6 if deep else 1)), t0 + i * step,
                 ag * (1.0 if i % 4 == 0 else 0.7), pan=(-0.35 if i % 2 else 0.35))
         if sec != "break":
             for q in range(4):
@@ -252,7 +253,7 @@ def compose(cues, vo_clips):
             add(drums, kick(0.6), t0, 0.7); kicks.append(t0)
         if sec in ("groove", "full", "build") and not calm:
             for q in (1, 3):
-                add(drums, clap(), t0 + q * BEAT, 0.55, pan=0.05)
+                add(drums, clap(), t0 + q * BEAT, 0.4 if deep else 0.55, pan=0.05)
         if sec in ("groove", "full", "build", "break"):
             for e in range(8):
                 th = t0 + e * BEAT / 2
@@ -280,10 +281,10 @@ def compose(cues, vo_clips):
         add(drums, kick(1.0), h, 1.0)
     # outro: tonic add9 chord + bell arpeggio over the end card
     tail = max(2.0, dur - end)
-    for m in (50, 57, 62, 66, 69, 76):
+    for m in (50, 57, 62, 65, 69, 76) if deep else (50, 57, 62, 66, 69, 76):
         add(music, pad_note(m, tail, detune=0.12), end, 1.1)
     add(bass, bass_note(38, min(3.5, tail)), end, 0.9)
-    for i, m in enumerate([74, 78, 81, 86, 81, 78]):
+    for i, m in enumerate([74, 77, 81, 86, 81, 77] if deep else [74, 78, 81, 86, 81, 78]):
         if end + 0.25 + i * 0.5 < dur - 1:
             add(music, bell(m, 2.2), end + 0.25 + i * 0.5, 0.28, pan=(-0.4 + 0.16 * i))
     # sidechain duck from kicks
@@ -312,6 +313,8 @@ def compose(cues, vo_clips):
     wet = reverb(music * 0.5 + drums * 0.08 + sfx * 0.15, decay=2.0)
     bed = drums * 0.85 + bass * 0.9 + music * 0.8 + wet * 0.35
     fx = sfx * 0.9
+    if silent:                                 # no music: only the sounds that belong to the picture
+        bed = np.zeros_like(bed)
     # voiceover: duck the bed by ~9 dB under speech
     voice = buf()
     if vo_clips:

@@ -17,8 +17,9 @@
   "site_name": "Hillcrest Health College",       // used when there is no logo
   "domain": "hillcrest.example",             // URL pill + browser bar
   "fps": 30,
-  "music": {"mood": "uplift", "bpm": 120},        // mood: uplift | bright | calm (calm ≈ 96 bpm, softer drums)
-  "theme": {"accent": [14, 173, 238]},            // brand colour; background, glows and highlights derive from it
+  "style": {"name": "glow"},                      // the look: see styles.md
+  "music": {"mood": "auto"},                      // auto follows the style, or: uplift | bright | calm | deep | none, with "bpm": 120
+  "theme": {"accent": "#0eadee"},                 // brand colour, as "#rrggbb" or [r, g, b]; background, glows and highlights derive from it
                                                   // optional: "accent2": [r,g,b] (light highlight), "bg": [[top],[bottom]]
   "logo": "logo.png",                             // optional override, path inside captures/
   "scenes": [ ... ]
@@ -51,12 +52,14 @@
 | `kicker` | small spaced caps line above the headline (≤ 30 chars reads best) |
 | `lines` | 1–2 headline lines; prefix `*` to draw a line in the accent colour (`"*every screen"`) |
 | `hit` | snap the start to a downbeat (see above) |
-| `skip` | `true` leaves the scene out without deleting it |
+| `skip` | `true` leaves the scene out without deleting it (`"order"` = left out by `--order`, see styles.md) |
 | `vo`, `vo_at` | voiceover line and its offset (default 0.35 s) |
 
 ## Scene types
 
 ### hook: the first frame
+`opening` picks the shot: `devices` (default, described below), `phone`, `products` or `address`. See styles.md.
+
 A laptop, tablet and phone show the home page, and the headline is on screen from frame 0 (no fade-in: the first frame has to stop the thumb). The URL pill sits at the bottom. If the next scene starts on a laptop, the camera pushes into the laptop.
 Fields: `kicker`, `lines`.
 

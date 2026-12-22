@@ -16,6 +16,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import gfx as G
 from gfx import W, H, Page, prog, text, font, glow, over_c, round_img, rrect
+import styles
 import ui
 import scenes as S
 
@@ -23,19 +24,22 @@ PROJ = None   # the loaded Project (one per process)
 
 
 class Project:
-    def __init__(self, d):
+    def __init__(self, d, tweak=None):
         self.dir = os.path.abspath(d)
         self.cap = os.path.join(self.dir, "captures")
         self.out = os.path.join(self.dir, "out")
         self.man = json.load(open(os.path.join(self.cap, "manifest.json"), encoding="utf-8"))
         self.sb = json.load(open(os.path.join(self.dir, "storyboard.json"), encoding="utf-8"))
         self.fps = int(self.sb.get("fps", 30))
-        self.bpm = float(self.sb.get("music", {}).get("bpm", 120))
+        if tweak:                       # preview other choices without saving them
+            tweak(self.sb)
+        self.look = styles.resolve(self.sb)
+        self.bpm = float(self.look["bpm"])
         self.bar0 = float(self.sb.get("music", {}).get("bar0", 1.0))
         th = dict(self.sb.get("theme") or {})
         if not th.get("accent"):
             th["accent"] = (self.man.get("site") or {}).get("accent")
-        G.set_theme(accent=th.get("accent"), bg=th.get("bg"), accent2=th.get("accent2"))
+        G.set_look(self.look, th, self.dir)
         host = urllib.parse.urlparse(self.man["url"]).netloc
         self.domain = self.sb.get("domain") or (host[4:] if host.startswith("www.") else host)
         self.site_name = self.sb.get("site_name") or self.domain
@@ -82,6 +86,7 @@ class Project:
         for sc in self.scenes:
             sc.link()
         self.duration = self.scenes[-1].start + self.scenes[-1].dur
+        self.cuts = [b.start for a, b in zip(self.scenes, self.scenes[1:]) if not a.cont_out]     # nothing carries over
 
     def timeline(self):
         return [{"type": s.kind, "start": round(s.start, 3), "dur": round(s.dur, 3), "hit": bool(s.s.get("hit")),
@@ -182,7 +187,7 @@ class Project:
             m = a[..., 3] > 128
             lum = float((a[..., :3][m].astype(np.float32) * np.array([0.299, 0.587, 0.114], np.float32)).sum(-1).mean()) if m.any() else 0
             if lum > 165:     # light logo (white strokes for a dark header): brand-dark card
-                bgc = tuple(int(v) for v in (self.sb.get("theme", {}).get("bg") or [[18, 20, 24]])[0])
+                bgc = styles.parse_color((self.sb.get("theme", {}).get("bg") or [[18, 20, 24]])[0])
                 bgc = tuple(max(0, min(255, int(c * 1.6 + 6))) for c in bgc)   # a step lighter than the background
             else:
                 bgc = (255, 255, 255)
@@ -199,7 +204,7 @@ class Project:
             h = 300; w = int(lg.size[0] * h / lg.size[1])
         card = Image.new("RGB", (w + 80, h + 60), bgc)
         card.paste(lg.resize((w, h), Image.LANCZOS), (40, 30))
-        return round_img(card, 36)
+        return round_img(card, G.corner(36))
 
     # ------------------------------------------------------------------ frames
     def render(self, t):
@@ -214,14 +219,19 @@ class Project:
         for sc in self.scenes:
             if sc.s.get("flash", sc.kind == "endcard"):
                 k = t - sc.start
-                if 0 <= k < 0.25:
-                    c = tuple(min(255, int(v * 0.3 + 190)) for v in G.ACCENT2)
-                    cv.alpha_composite(Image.new("RGBA", (W, H), c + (int(120 * (1 - k / 0.25) ** 2),)))
-        return cv.convert("RGB")
+                if 0 <= k < 0.25 and self.look["transition"] in ("cut", "glitch"):
+                    ui.flash(cv, k)
+        near = min((t - c for c in self.cuts), key=abs, default=9.0)
+        if abs(near) < ui.T_HALF:
+            ui.transition(cv, near)
+        im = cv.convert("RGB")
+        if self.look["transition"] == "glitch" and abs(near) < ui.GLITCH:
+            im = ui.glitch(im, near, int(round(t * self.fps)))
+        return im
 
     # ------------------------------------------------------------------ sound cues
     def cues(self):
-        c = {"duration": round(self.duration, 3), "bpm": self.bpm, "bar0": self.bar0, "mood": self.sb.get("music", {}).get("mood", "uplift"),
+        c = {"duration": round(self.duration, 3), "bpm": self.bpm, "bar0": self.bar0, "mood": self.look["mood"],
              "hits": [0.0], "end": None, "whoosh": [], "click": [], "pop": [], "tap": [], "tick": [], "swipe": [], "vo": []}
         for i, sc in enumerate(self.scenes):
             if sc.s.get("hit") and i > 0:
@@ -239,9 +249,9 @@ class Project:
         return c
 
 
-def load(d, quiet=True):
+def load(d, quiet=True, tweak=None):
     global PROJ
-    PROJ = Project(d)
+    PROJ = Project(d, tweak)
     if not quiet:
         for n in PROJ.notes:
             print("NOTE:", n)
@@ -302,8 +312,8 @@ def render_video(d, workers=None, draft=False):
     print(f"video_only.mp4: {P.duration:.2f}s, {n} frames in {time.time() - t0:.0f}s")
     return vo
 
-def stills(d, ts, outdir):
-    P = load(d)
+def stills(d, ts, outdir, tweak=None):
+    P = load(d, tweak=tweak)
     os.makedirs(outdir, exist_ok=True)
     paths = []
     for t in ts:
@@ -316,6 +326,35 @@ def sheet(d, ts, path, cols=6, w=240, label=True):
     P = PROJ if PROJ and PROJ.dir == os.path.abspath(d) else load(d)
     ims = [P.render(float(t)).resize((w, int(w * H / W)), Image.BILINEAR) for t in ts]
     return make_sheet(ims, ts, path, cols, w)
+
+def _style_row(args):
+    """Four frames of a video in one style: the opening, the homepage, a phone or product scene, the end card."""
+    d, name, w = args
+    P = load(d, tweak=lambda sb: styles.apply(sb, d, style=name, copy_font=False))
+    want = [("hook",), ("hero", "nav"), ("scroll", "cards", "form"), ("endcard",)]
+    ims, used = [], []
+    for kinds in want:
+        sc = next((s for k in kinds for s in P.scenes if s.kind == k and s not in used and (k != "scroll" or s.dev == "phone")), P.scenes[-1])
+        used.append(sc)
+        ims.append(P.render(sc.start + sc.dur * 0.55).resize((w, int(w * H / W)), Image.LANCZOS))
+    return name, ims
+
+def style_sheet(d, path, w=250):
+    """One picture with the video in every style, one style per column."""
+    import multiprocessing as mp
+    jobs = [(os.path.abspath(d), n, w) for n in styles.STYLES]
+    with mp.get_context("spawn").Pool(min(len(jobs), max(2, (os.cpu_count() or 4) - 2))) as pool:
+        cols = pool.map(_style_row, jobs, chunksize=1)
+    hh = int(w * H / W)
+    sh = Image.new("RGB", (len(cols) * (w + 14) + 14, 46 + 4 * (hh + 14)), (255, 255, 255))
+    d_ = ImageDraw.Draw(sh)
+    for i, (name, ims) in enumerate(cols):
+        x = 14 + i * (w + 14)
+        d_.text((x + w / 2, 24), name, font=font("semi", 24), fill=(20, 24, 32), anchor="mm")
+        for j, im in enumerate(ims):
+            sh.paste(im, (x, 46 + j * (hh + 14)))
+    sh.save(path)
+    return path
 
 def make_sheet(ims, ts, path, cols=6, w=240):
     hh = int(w * H / W)

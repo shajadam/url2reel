@@ -7,7 +7,7 @@ When a site needs a shot the library lacks (a pricing table zoom, a before/after
 from scenes import scene, Scene, place_device, dev_pt, DEV, lap_pt, LAP
 from ui import headline, callout, chip_row, pill, fit_text, keyframes, place_pill
 from gfx import prog, eo3, eio, spring, over_c, text, round_img, W, H
-import gfx as G                      # colours: G.ACCENT, G.ACCENT2 (read at draw time, after the theme is set)
+import gfx as G                      # colours: G.FG, G.FG_DIM, G.ACCENT, G.ACCENT2 (read at draw time, after the style is set)
 from PIL import Image
 
 @scene("zoom")                        # storyboard: {"type": "zoom", "page": "pricing", "rect": [x, y, w, h], "dur": 4, ...}
@@ -41,4 +41,5 @@ class Zoom(Scene):
 - Do the expensive work (crops, resizes) in `setup()` or behind `functools.lru_cache`. `draw()` runs 30 times a second, in several worker processes.
 - Derive all timing from `self.dur`, so the timeline can stretch the scene when it snaps a hit to the beat.
 - Keep text inside y 250–1520, and x < 960 below the middle of the frame.
+- For text and lines on the background use `G.FG` (main text), `G.FG_DIM` (quieter text) and `G.ACCENT2` (highlight), not fixed white. They change with the style, so the scene stays readable on light backgrounds. `G.corner(16)` gives photo corners that match the style.
 - Render one still (`url2reel frame`) and look at it before rendering the whole film.

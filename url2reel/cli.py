@@ -7,6 +7,11 @@ Make a video:
 Change the words in example-com-reel/storyboard.json, then make the video again:
     url2reel build --project example-com-reel
 
+Change how it looks and in which order it plays (add these to make or build):
+    --style bold --order phone-first --accent "#c85a32"
+    url2reel styles                         lists every style, order and option
+    url2reel styles --project <folder>      also draws your video in every style, side by side
+
 Step by step:
     capture  <url>                screenshots of the site on desktop, tablet and phone
     plan                          draft storyboard.json (scenes, timing, words)
@@ -62,6 +67,36 @@ def final_path(p, name=None):
     return os.path.join(p, "out", name + ".mp4")
 
 
+def choices(a):
+    """The style options given on the command line."""
+    return {k: getattr(a, k, None) for k in ("style", "accent", "bg", "font", "headline", "transition", "music")}
+
+def tweak(a, p, save=False):
+    """A function that puts the command line's style and order choices into a storyboard, or None if there are none."""
+    import orders, styles
+    c, order, opening = choices(a), getattr(a, "order", None), getattr(a, "opening", None)
+    if not (any(c.values()) or order or opening):
+        return None
+    def fn(sb):
+        done = styles.apply(sb, p, copy_font=save, **c)
+        if order or opening:
+            sb["scenes"] = orders.arrange(sb["scenes"], order, opening)
+            done += [f"{n} {v}" for n, v in (("order", order), ("opening", opening)) if v]
+        return done
+    return fn
+
+def save_choices(a, p):
+    """make/build: write the choices into storyboard.json, so every later build uses them too."""
+    fn = tweak(a, p, save=True)
+    if not fn:
+        return
+    path = os.path.join(p, "storyboard.json")
+    sb = json.load(open(path, encoding="utf-8"))
+    done = fn(sb)
+    json.dump(sb, open(path, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
+    print(f"Saved in storyboard.json: {', '.join(done)}")
+
+
 # ---------------------------------------------------------------- steps
 def do_capture(a):
     p = proj(a)
@@ -80,19 +115,25 @@ def do_plan(a):
     p = proj(a)
     need(p, "captures/manifest.json")
     man = json.load(open(os.path.join(p, "captures", "manifest.json"), encoding="utf-8"))
-    sb = plan.plan(man, a.duration, os.path.join(p, "captures"), getattr(a, "domain", None))
+    import orders
+    order, opening = getattr(a, "order", None), getattr(a, "opening", None)
+    seconds = a.duration or (orders.parse(order).get("seconds") if order else None) or 60.0
+    sb = plan.plan(man, seconds, os.path.join(p, "captures"), getattr(a, "domain", None), order, opening)
+    import styles
+    styles.apply(sb, p, **choices(a))
     path = os.path.join(p, "storyboard.json")
     if os.path.exists(path) and not a.force:
         path = os.path.join(p, "storyboard.draft.json")
         print("storyboard.json exists; wrote the new plan to storyboard.draft.json (use --force to overwrite)")
     json.dump(sb, open(path, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
-    print(path, f"{sum(s['dur'] for s in sb['scenes']):.1f}s:", " · ".join(s["type"] for s in sb["scenes"]))
+    live = [s for s in sb["scenes"] if not s.get("skip")]
+    print(path, f"{sum(s['dur'] for s in live):.1f}s:", " · ".join(s["type"] for s in live))
 
 def do_sheet(a):
     import engine
     p = proj(a)
     need(p, "captures/manifest.json", "storyboard.json")
-    P = engine.load(p, quiet=False)
+    P = engine.load(p, quiet=False, tweak=tweak(a, p))
     if a.joins:
         ts = engine.join_times(P)
     else:
@@ -107,8 +148,36 @@ def do_frame(a):
     import engine
     p = proj(a)
     need(p, "captures/manifest.json", "storyboard.json")
-    for f in engine.stills(p, a.times, look_dir(p)):
+    for f in engine.stills(p, a.times, look_dir(p), tweak(a, p)):
         print(f)
+
+def do_styles(a):
+    """List the styles, orders and options. With a video folder: also draw that video in every style."""
+    import orders, styles
+    print("Styles (--style)")
+    for n, st in styles.STYLES.items():
+        print(f"  {n:15s} {st['about']}")
+    print("\nScene orders (--order)")
+    for n, o in orders.ORDERS.items():
+        print(f"  {n:15s} {o['about']}")
+    print(f"  or your own list  --order products,hero,phone,form   ({', '.join(orders.NAMES)})")
+    print("\nOpening shots (--opening)")
+    for n, t in orders.OPENINGS.items():
+        print(f"  {n:15s} {t[0].upper() + t[1:]}")
+    print("\nSingle options, on top of any style")
+    print('  --accent "#c85a32"     brand colour')
+    print('  --bg "#101820"         background colour; two for a blend: "#101820 #203040"')
+    print("  --font Brand-Bold.ttf  headline font: a .ttf or .otf file, or inter, serif")
+    print(f"  --headline             {', '.join(styles.OPTIONS['headline'])}")
+    print(f"  --transition           {', '.join(styles.OPTIONS['transition'])}")
+    print(f"  --music                {', '.join(styles.MOODS)}")
+    print("More options for storyboard.json: docs/styles.md")
+    p = os.path.abspath(os.path.expanduser(a.project or "."))
+    if all(os.path.exists(os.path.join(p, *f.split("/"))) for f in ("captures/manifest.json", "storyboard.json")):
+        import engine
+        print("\nYour video in every style:", engine.style_sheet(p, os.path.join(look_dir(p), "styles.png")))
+    elif a.project:
+        need(p, "captures/manifest.json", "storyboard.json")
 
 def do_probe(a):
     """Draw storyboard callout points (or --at points) on the page captures, with a CSS-px grid, so placement
@@ -193,11 +262,15 @@ def do_render(a):
     need(p, "captures/manifest.json", "storyboard.json")
     engine.render_video(p, workers=a.workers)
 
-def do_vo(a):
+def need_voice():
     try:
         import edge_tts                     # noqa: F401  (optional dependency)
     except ImportError:
-        raise SystemExit('Voiceover needs edge-tts. Install it with: pip install edge-tts')
+        raise SystemExit('Voiceover needs edge-tts. Install it with: pip install edge-tts\n'
+                         'Or take the "vo" lines out of storyboard.json to make the video without a voice.')
+
+def do_vo(a):
+    need_voice()
     import vo
     p = proj(a)
     need(p, "out/cues.json")
@@ -213,10 +286,17 @@ def do_mux(a):
     p = proj(a)
     need(p, "storyboard.json", "out/video_only.mp4", "out/score.wav")
     out = final_path(p, a.name)
-    subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-i", os.path.join(p, "out", "video_only.mp4"),
-                    "-i", os.path.join(p, "out", "score.wav"), "-map", "0:v", "-map", "1:a", "-c:v", "copy",
-                    "-bsf:v", "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1",
-                    "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-shortest", out], check=True)
+    def join(gain_db=0.0):
+        subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-i", os.path.join(p, "out", "video_only.mp4"),
+                        "-i", os.path.join(p, "out", "score.wav"), "-map", "0:v", "-map", "1:a", "-c:v", "copy",
+                        "-bsf:v", "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1",
+                        *(["-af", f"volume={gain_db:.2f}dB"] if gain_db else []),
+                        "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-shortest", out], check=True)
+    join()
+    import score
+    peak = score.loudness(out)[1]
+    if peak > -1.0:                                 # AAC can push peaks up a little: turn the sound down by that much
+        join(-1.2 - peak)
     print(out, f"{os.path.getsize(out) / 1e6:.1f} MB")
     return out
 
@@ -276,10 +356,15 @@ def do_build(a):
     """Storyboard -> finished, checked MP4. Run again after every edit to storyboard.json."""
     p = proj(a)
     need(p, "captures/manifest.json", "storyboard.json")
+    if a.cmd == "build" or not getattr(a, "planned", False):
+        save_choices(a, p)
     t0 = time.time()
-    print("== render"); do_render(a)
     sb = json.load(open(os.path.join(p, "storyboard.json"), encoding="utf-8"))
-    if any(s.get("vo") for s in sb["scenes"]):
+    voice = any(s.get("vo") for s in sb["scenes"] if not s.get("skip"))
+    if voice:
+        need_voice()                                # say so before the render, not after it
+    print("== render"); do_render(a)
+    if voice:
         print("== voiceover"); do_vo(a)
     print("== score"); do_score(a)
     print("== mux"); out = do_mux(a)
@@ -291,11 +376,16 @@ def do_build(a):
 
 def do_make(a):
     p = proj(a)
+    if tweak(a, p):                                 # a typo should show now, not after minutes of screenshots
+        import orders, styles
+        styles.apply({"scenes": []}, p, copy_font=False, **choices(a))
+        if a.order: orders.parse(a.order)
+        if a.opening: orders.check_opening(a.opening)
     os.makedirs(p, exist_ok=True)
     if not os.path.exists(os.path.join(p, "captures", "manifest.json")) or a.recapture:
         print("== capture (a few minutes)", flush=True); do_capture(a)
     if not os.path.exists(os.path.join(p, "storyboard.json")):
-        print("== plan"); a.force = True; do_plan(a)
+        print("== plan"); a.force = a.planned = True; do_plan(a)
     return do_build(a)
 
 
@@ -308,7 +398,22 @@ def main():
     ap.add_argument("--version", action="version", version=f"url2reel {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="command")
 
+    def look_opts(s):
+        import styles
+        g = s.add_argument_group("style and order", "url2reel styles lists every choice")
+        g.add_argument("--style", help="look of the video: " + ", ".join(styles.STYLES))
+        g.add_argument("--order", help="ready-made scene order (classic, phone-first, products-first, tour, quick) or your own list, "
+                                       "e.g. products,hero,phone,form")
+        g.add_argument("--opening", help="first shot: devices, phone, products, address")
+        g.add_argument("--accent", help='brand colour, e.g. "#c85a32"')
+        g.add_argument("--bg", help='background colour, or two for a blend: "#101820 #203040"')
+        g.add_argument("--font", help="headline font: a .ttf or .otf file, or inter, serif")
+        g.add_argument("--headline", choices=styles.OPTIONS["headline"], help="how headlines come in")
+        g.add_argument("--transition", choices=styles.OPTIONS["transition"], help="how scenes change")
+        g.add_argument("--music", choices=styles.MOODS, help="none keeps only the sound effects and the voice")
+
     def build_opts(s):
+        look_opts(s)
         s.add_argument("--workers", type=int, default=None, help="parallel render processes (default: CPU cores - 2)")
         s.add_argument("--voice", default="en-US-AriaNeural", help="edge-tts voice, used when scenes have vo lines")
         s.add_argument("--rate", default="+0%", help="speaking speed, e.g. +10%%")
@@ -330,15 +435,16 @@ def main():
         s.add_argument("--hide", default="", help='CSS selectors to hide, e.g. ".chat-bubble,.promo-bar"')
         s.add_argument("--no-resize", action="store_true", help="skip the responsive-resize shots")
         if name == "make":
-            s.add_argument("--duration", type=float, default=60.0, help="target length in seconds (default: 60)")
+            s.add_argument("--duration", type=float, default=None, help="target length in seconds (default: 60; 25 for --order quick)")
             s.add_argument("--domain", default=None, help="address to show in the video, for local or staging sites")
             s.add_argument("--recapture", action="store_true", help="take the screenshots again")
             build_opts(s)
     build_opts(add("build", do_build))
-    s = add("plan", do_plan); s.add_argument("--duration", type=float, default=60.0); s.add_argument("--force", action="store_true")
+    s = add("plan", do_plan); look_opts(s); s.add_argument("--duration", type=float, default=None); s.add_argument("--force", action="store_true")
     s.add_argument("--domain", default=None, help="domain to show in the video (for local/staging captures)")
-    s = add("sheet", do_sheet); s.add_argument("--step", type=float, default=1.0); s.add_argument("--joins", action="store_true")
-    s = add("frame", do_frame); s.add_argument("times", nargs="+", type=float)
+    add("styles", do_styles)
+    s = add("sheet", do_sheet); look_opts(s); s.add_argument("--step", type=float, default=1.0); s.add_argument("--joins", action="store_true")
+    s = add("frame", do_frame); look_opts(s); s.add_argument("times", nargs="+", type=float)
     s = add("probe", do_probe); s.add_argument("--scene", type=int, default=None, help="storyboard scene index (0-based, skipped scenes not counted)")
     s.add_argument("--page", default="home"); s.add_argument("--device", default="mobile")
     s.add_argument("--at", nargs=2, type=float, action="append", help="x y in CSS px (repeatable)")

@@ -192,7 +192,7 @@ def page_label(man, slug):
 
 LOCAL_HOST = re.compile(r"^(localhost|127\.|0\.0\.0\.0|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|\.(local|localhost|test)(:|$)|:\d+$")
 
-def plan(man, target=60.0, cap_dir=None, domain=None):
+def plan(man, target=60.0, cap_dir=None, domain=None, order=None, opening=None):
     global CAP_DIR
     CAP_DIR = cap_dir
     host = urllib.parse.urlparse(man["url"]).netloc
@@ -299,6 +299,17 @@ def plan(man, target=60.0, cap_dir=None, domain=None):
     S.append({"type": "endcard", "dur": 6.0, "kicker": "VISIT TODAY", "big": short(name, 30), "cta": short(cta, 22),
               "contact": contact, "hit": True, "prio": 0})
 
+    # another scene order: arrange first, so the scenes it leads with are the last to be dropped
+    parked = []                                   # left out by the order; kept in the file so another order can use them
+    if order or opening:
+        import orders
+        S = orders.arrange(S, order, opening)
+        parked = [s for s in S if s.get("skip")]
+        S = [s for s in S if not s.get("skip")]
+        if order:
+            for s in [s for s in S if s["type"] not in ("hook", "endcard")][:3]:
+                s["prio"] = min(s["prio"], 2)
+
     # fit the target length: drop low-priority scenes, then scale
     def total():
         return sum(s["dur"] for s in S)
@@ -312,6 +323,7 @@ def plan(man, target=60.0, cap_dir=None, domain=None):
         for s in S:
             if s["type"] not in ("hook", "endcard"):
                 s["dur"] = round(max(2.6, s["dur"] * k), 2)
+    S[-1:-1] = parked
     for s in S:
         if s["type"] == "scroll" and s.get("device") == "phone" and s.get("stops"):
             n = phone_stop_budget(s["dur"], s.get("menu"))
@@ -324,7 +336,7 @@ def plan(man, target=60.0, cap_dir=None, domain=None):
     if site.get("dark_bg"):
         c = site["dark_bg"]
         theme["bg"] = [[int(v * 0.72) for v in c], [min(255, int(v * 1.05)) for v in c]]
-    return {"site_name": name, "domain": domain, "fps": 30, "music": {"mood": "uplift", "bpm": 120},
+    return {"site_name": name, "domain": domain, "fps": 30, "style": {"name": "glow"}, "music": {"mood": "auto"},
             "theme": theme, "scenes": S}
 
 def main():

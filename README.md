@@ -25,6 +25,22 @@ It runs on your own computer. You don't need an account, an API key or a subscri
 
 The planner only uses scenes the site has material for. Colours come from the site too.
 
+## Styles
+
+Six looks, five scene orders and four opening shots, and you can mix them freely:
+
+![The same video in six styles](docs/images/styles.jpg)
+
+```bash
+url2reel make https://example.com --style bold --order products-first
+```
+
+- **Styles:** `glow` (default), `light`, `bold`, `editorial`, `tech`, `gradient`
+- **Scene orders:** `classic` (default), `phone-first`, `products-first`, `tour`, `quick`, or your own list such as `products,hero,phone,form`
+- **Openings:** `devices`, `phone`, `products`, `address`
+
+You can also set the brand colour, background, headline font, headline animation, scene change and music. [docs/styles.md](docs/styles.md) explains every option.
+
 ## What you need
 
 | | Why | How to get it |
@@ -43,7 +59,7 @@ These Python packages are installed for you in the next step:
 | `websocket-client` | controls Chrome |
 | `edge-tts` (optional) | voiceover |
 
-The Inter fonts are included.
+The fonts are included.
 
 **Tested on macOS** with Python 3.9. It has code for Windows and Linux, but has not been tested on them yet.
 
@@ -119,13 +135,28 @@ example-com-reel/
 url2reel build --project example-com-reel
 ```
 
-Repeat steps 2 and 3 until you like it. [docs/copy.md](docs/copy.md) has advice on writing the words, and [docs/storyboard.md](docs/storyboard.md) lists every scene type and setting.
+**4. Try another look or order.** This keeps your words and screenshots:
+
+```bash
+url2reel styles --project example-com-reel
+```
+
+It draws your own video in all six styles side by side, in `out/look/styles.png`. Then build the one you like:
+
+```bash
+url2reel build --project example-com-reel --style editorial --order phone-first
+```
+
+Repeat until you like it. [docs/copy.md](docs/copy.md) has advice on writing the words, and [docs/storyboard.md](docs/storyboard.md) lists every scene type and setting.
 
 ### Useful options for `make`
 
 | Option | What it does |
 |---|---|
-| `--duration 45` | target length in seconds (default 60) |
+| `--style bold` | the look: see [Styles](#styles) |
+| `--order phone-first` | the scene order |
+| `--opening address` | the first shot |
+| `--duration 45` | target length in seconds (default 60; 25 for `--order quick`) |
 | `--pages /about/ /contact/` | choose the inner pages yourself |
 | `--hide ".chat-bubble,.cookie-bar"` | hide parts of the page, by CSS selector |
 | `--domain example.com` | address to show in the video when you capture a local or staging copy |
@@ -168,6 +199,7 @@ The music drops while the voice speaks. List every voice with `python -m edge_tt
 |---|---|
 | `url2reel capture <url>` | takes the screenshots |
 | `url2reel plan` | drafts `storyboard.json`; an existing one is kept unless you add `--force` |
+| `url2reel styles` | lists the styles, orders and options, and draws your video in every style |
 | `url2reel sheet --joins` | one picture with frames around every cut, without rendering the video |
 | `url2reel frame 6.2 14` | full-size stills at those seconds |
 | `url2reel probe --scene 4` | shows where that scene's callouts land on the page; scenes count from 0 |
@@ -200,4 +232,4 @@ For a shot the tool doesn't have, you can write your own scene in Python: see [d
 
 ## Licences
 
-url2reel is under the [MIT licence](LICENSE): use it, change it and share it, including commercially, as long as you keep the licence text with it. The bundled Inter fonts are separate, under the [SIL Open Font License](url2reel/reel/fonts/OFL-Inter.txt).
+url2reel is under the [MIT licence](LICENSE): use it, change it and share it, including commercially, as long as you keep the licence text with it. The bundled fonts are separate, under the SIL Open Font License: [Inter](url2reel/reel/fonts/OFL-Inter.txt) and [Fraunces](url2reel/reel/fonts/OFL-Fraunces.txt).

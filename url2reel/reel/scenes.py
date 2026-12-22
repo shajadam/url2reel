@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 import gfx as G
 from gfx import (W, H, WHITE, INK, prog, lerp, eo3, eio, eback, spring, text, text_w, over, over_c, rrect,
                  disc, ring, shadow, glow, round_img, rr_mask, device, laptop_frame, browser_frame, drop_shadow,
-                 cursor_sprite, tap)
+                 cursor_sprite, tap, lock_icon)
 from ui import (headline, callout, chip_row, url_pill, place_pill, keyframes, keyvel, pill, pill_width, fit_text,
                 SAFE_BOT, SAFE_RIGHT)
 
@@ -190,10 +190,31 @@ class Scene:
 # ======================================================================= hook
 @scene("hook")
 class Hook(Scene):
-    """Frame-0 hook: laptop, tablet and phone showing the home page, title already on screen."""
-    exit_dev = "laptop"
+    """The opening. The title is on screen from the first frame; `opening` picks what moves under it."""
+
+    def setup(self):
+        self.opening = self.get("opening", "devices")
+        if self.opening not in ("devices", "phone", "products", "address"):
+            raise SystemExit(f"unknown opening {self.opening!r}. Openings: devices, phone, products, address")
+        if self.opening == "products":
+            self.rows = self.wall()
+            if not self.rows:
+                self.opening = "devices"               # nothing to build the wall from
+        self.exit_dev = {"phone": "phone", "products": None}.get(self.opening, "laptop")
+        if self.opening == "address":
+            self.t_go = max(1.1, self.dur * 0.42)      # the moment "enter" is pressed
 
     def draw(self, cv, u):
+        getattr(self, self.opening)(cv, u)
+        headline(cv, u, 0, self.dur - 0.7, self.get("kicker", ""), self.get("lines", []), instant=True)
+        if u < 1.2:
+            p = prog(u, 0.1, 1.1)
+            over_c(cv, glow(300, WHITE, 0.35), lerp(100, 980, eio(p)), 400, alpha=math.sin(p * math.pi))
+        if self.opening in ("devices", "products"):
+            url_pill(cv, self.ctx.domain, 540, 1500, a=(1 - prog(u, self.dur - 0.8, self.dur - 0.5)))
+
+    # ---- laptop, tablet and phone
+    def devices(self, cv, u):
         D = self.dur
         push = self.cont_out
         z = eio(prog(u, D - 0.65, D)) if push else 0.0
@@ -212,11 +233,104 @@ class Hook(Scene):
             px = lerp(900, 838, eo3(prog(u, 0.1, 1.0))) + 400 * z
             py = 1040 + 6 * math.cos(u * 1.2) + 200 * z
             place_device(cv, "phone", self.ctx.page("home", "mobile").view(196, 844, 0), alpha=ta, at=(px, py))
-        headline(cv, u, 0, D - 0.7, self.get("kicker", ""), self.get("lines", []), instant=True)
-        if u < 1.2:
-            p = prog(u, 0.1, 1.1)
-            over_c(cv, glow(300, WHITE, 0.35), lerp(100, 980, eio(p)), 400, alpha=math.sin(p * math.pi))
-        url_pill(cv, self.ctx.domain, 540, 1500, a=(1 - prog(u, D - 0.8, D - 0.5)))
+
+    # ---- one big phone; settles exactly where the phone scenes draw theirs
+    def phone(self, cv, u):
+        D = self.dur
+        d = DEV["phone"]
+        z = eio(prog(u, D - 1.0, D))
+        fade = 0.0 if self.cont_out else eio(prog(u, D - 0.45, D))
+        scr = self.ctx.page("home", "mobile").view(d["sw"], d["view_h"], 0).resize((d["sw"], d["sh"]), Image.BILINEAR)
+        sc = lerp(1.17 - 0.03 * prog(u, 0, D), 1.0, z)
+        dy = lerp(108 + 10 * math.sin(u * 1.4) - 40 * eo3(prog(u, 0, 0.8)) + 40, 0, z)
+        place_device(cv, "phone", scr, alpha=1 - fade, dy=dy, scale=sc)
+        a = 1 - prog(u, D - 1.1, D - 0.7)
+        if a > 0.01:
+            sp = pill(self.ctx.domain, size=40, h=88, dot=False)
+            sh_, pad = shadow(sp.size[0], sp.size[1], G.pill_radius(88), 22, 0.5)
+            over_c(cv, sh_, 540, 1424 + 12, alpha=a)
+            over_c(cv, sp, 540, 1424, alpha=a)
+
+    # ---- moving wall of products or photos
+    def wall(self):
+        specs = [x for x in self.ctx.sb["scenes"] if x["type"] in ("cards", "gallery")]
+        specs.sort(key=lambda x: x["type"] != "cards")
+        for sp in specs:
+            slug = sp.get("page", "home")
+            rects = sp.get("items") or sp.get("images")
+            if not rects and sp["type"] == "cards":
+                rects = [it["rect"] for it in self.ctx.pinfo(slug, "desktop")["cards"][sp.get("group", 0)]["items"]]
+            if not rects or len(rects) < 3:
+                continue
+            pg = self.ctx.page(slug, "desktop")
+            photos = [i["rect"] for i in self.ctx.pinfo(slug, "desktop").get("images") or [] if i.get("rect")]
+            tw, th = 400, 400
+            tiles = []
+            for (x, y, w, h) in rects[:10]:
+                inside = [r for r in photos if r[0] >= x - 4 and r[1] >= y - 4 and r[0] + r[2] <= x + w + 4
+                          and r[1] + r[3] <= y + h + 4 and r[2] * r[3] > 0.3 * w * h]
+                if inside:                                   # only the photo, so no product name is cut in half
+                    x, y, w, h = max(inside, key=lambda r: r[2] * r[3])
+                c = pg.crop_css(x, y, w, min(h, w))
+                k = max(tw / c.size[0], th / c.size[1])
+                c = c.resize((int(math.ceil(c.size[0] * k)), int(math.ceil(c.size[1] * k))), Image.LANCZOS)
+                ox = (c.size[0] - tw) // 2
+                tiles.append(round_img(c.crop((ox, 0, ox + tw, th)), G.corner(22)))
+            n = len(tiles)
+            return [[tiles[i % n] for i in range(5)], [tiles[(i + n // 2 + (n % 2 == 0)) % n] for i in range(5)]]
+        return None
+
+    def products(self, cv, u):
+        D = self.dur
+        out = eio(prog(u, D - 0.5, D))
+        for ri, row in enumerate(self.rows):
+            sgn = -1 if ri == 0 else 1
+            x = (-60 if ri == 0 else -760) + sgn * (70 * u + 500 * out)
+            for t in row:
+                if -t.size[0] < x < W:
+                    sh_, pad = shadow(t.size[0], t.size[1], G.corner(22), 18, 0.45)
+                    y = 600 + ri * 426
+                    over(cv, sh_, x - pad, y - pad + 14, alpha=1 - out)
+                    over(cv, t, x, y, alpha=1 - out)
+                x += t.size[0] + 26
+
+    # ---- type the address, then the site opens
+    def address(self, cv, u):
+        D, go = self.dur, self.t_go
+        fade = 0.0 if self.cont_out else eio(prog(u, D - 0.45, D))
+        p = eo3(prog(u, go + 0.12, go + 0.85))
+        if p > 0:
+            place_device(cv, "laptop", self.ctx.desk_home(LAP["sw"]), alpha=min(1, p * 1.5) * (1 - fade), dy=520 * (1 - p))
+        a = 1 - prog(u, D - 0.8, D - 0.45)
+        if a <= 0.01:
+            return
+        dom = self.ctx.domain
+        size = 54
+        while text_w(dom, "semi", size) > 700 and size > 26:
+            size -= 2
+        bw, bh = 900, 124
+        m = eio(prog(u, go + 0.05, go + 0.65))
+        y, sc = lerp(960, 1424, m), lerp(1.0, 0.8, m) * (1 - 0.03 * math.sin(math.pi * prog(u, go - 0.08, go + 0.12)))
+        n = len(dom) if u >= go - 0.2 else 1 + int((len(dom) - 1) * prog(u, 0.1, go - 0.25))
+        bar = rrect(bw, bh, G.pill_radius(bh), (255, 255, 255)).copy()
+        lk = lock_icon(28, (96, 104, 118))
+        over(bar, lk, 46, bh / 2 - lk.size[1] / 2 - 2)
+        t = text(dom[:n], "semi", size, INK)
+        pad = int(size * 0.12) + 2
+        over(bar, t, 98 - pad, bh / 2 - t.size[1] / 2 + 1)
+        if u < go + 0.1 and (n < len(dom) or int(u * 3) % 2 == 0):
+            over(bar, rrect(4, int(size * 1.1), 1, G.readable(G.ACCENT, WHITE, 3.0)), 98 + text_w(dom[:n], "semi", size) + 5, bh / 2 - size * 0.55)
+        over_c(bar, disc(76, G.readable(G.ACCENT, WHITE, 3.0)), bw - 68, bh / 2)
+        arr = text("→", "base", 44, WHITE)
+        over_c(bar, arr, bw - 68, bh / 2)
+        sh_, _ = shadow(bw, bh, G.pill_radius(bh), 30, 0.5)
+        over_c(cv, sh_, 540, y + 20, alpha=a, scale=sc)
+        over_c(cv, bar, 540, y, alpha=a, scale=sc)
+
+    def cues(self):
+        if self.opening == "address":
+            return [("tap", 0.15 + i * 0.16) for i in range(int((self.t_go - 0.45) / 0.16))] + [("click", self.t_go), ("swipe", self.t_go + 0.1)]
+        return []
 
 
 # ======================================================================= hero (desktop home, slider + callouts)
@@ -458,6 +572,11 @@ class Resize(Scene):
         self.m0 = 5.55 * k
         self.m1 = self.m0 + 1.25
         self.phone_url = self.next.url if self.morph and hasattr(self.next, "url") else self.ctx.domain
+        self.slug = "home"
+
+    def screen(self, u):
+        d = DEV["phone"]
+        return self.ctx.page("home", "mobile").view(d["sw"], d["view_h"], 0).resize((d["sw"], d["sh"]), Image.LANCZOS)
 
     def draw(self, cv, u):
         g, D = LAP, self.dur
@@ -494,7 +613,7 @@ class Resize(Scene):
                 over_c(cv, resize_cursor(), x + ww + 2, g["sy"] + sh * 0.5, alpha=ca)
             ra = eo3(prog(u, self.keys[0][0] - 0.2, self.keys[0][0] + 0.3)) * (1 - prog(u, t_hold + 0.3, t_hold + 0.7)) * A
             if ra > 0:
-                over_c(cv, text(f"{int(round(Wc))} px", "bold", 84, WHITE), 540, 1336, alpha=ra)
+                over_c(cv, text(f"{int(round(Wc))} px", "bold", 84, G.FG), 540, 1336, alpha=ra)
                 act = 0 if Wc > 1024.5 else (1 if Wc > 767.5 else 2)
                 chip_row(cv, u, self.keys[0][0] - 0.1, self.get("chips", ["Desktop", "Tablet", "Mobile"]), act, 1408, a=ra)
         else:
@@ -565,7 +684,7 @@ class Cards(Scene):
         for (x, y, w, h) in items:
             h = min(h, w * hmax)
             c = pg.crop_css(x, y, w, h)
-            self.cards.append(round_img(c.resize((cw, max(10, int(cw * h / w))), Image.LANCZOS), 16))
+            self.cards.append(round_img(c.resize((cw, max(10, int(cw * h / w))), Image.LANCZOS), G.corner(16)))
         self.cw = cw
         self.show_page = bool(self.get("show_page", True)) and self.ctx.has_fold(slug, "tablet")
         self.slug = slug
@@ -621,7 +740,7 @@ class Cards(Scene):
                 if p > 0:
                     a = p * (1 - out)
                     yy = y + 140 * (1 - p) - 120 * out * (1 if ri == 0 else -1)
-                    sh_, pad = shadow(c.size[0], c.size[1], 16, 18, 0.5)
+                    sh_, pad = shadow(c.size[0], c.size[1], G.corner(16), 18, 0.5)
                     over(cv, sh_, x + drift - pad, yy - pad + 14, alpha=a)
                     over(cv, c, x + drift, yy, alpha=a)
                 x += self.cw + (28 if self.grid else 24)
@@ -658,7 +777,7 @@ class Gallery(Scene):
             cw, ch = c.size
             tw_ = min(cw, int(ch * 4 / 3)); th_ = int(tw_ * 3 / 4)
             c = c.crop(((cw - tw_) // 2, (ch - th_) // 2, (cw - tw_) // 2 + tw_, (ch - th_) // 2 + th_))
-            self.tiles.append(round_img(c.resize((tw, th), Image.LANCZOS), 14))
+            self.tiles.append(round_img(c.resize((tw, th), Image.LANCZOS), G.corner(14)))
         self.tw, self.th = tw, th
         rng = np.random.default_rng(3)
         self.order = list(rng.permutation(len(self.tiles)))
@@ -831,7 +950,7 @@ class Statement(Scene):
         sub = self.get("sub")
         if sub:
             q = eo3(prog(u, 0.6, 1.1)) * (1 - eio(prog(u, self.dur - 0.42, self.dur - 0.1)))
-            over_c(cv, fit_text(sub, "semi", 40, 940, (215, 230, 245)), 540, 1180 + 20 * (1 - q), alpha=q)
+            over_c(cv, fit_text(sub, "semi", 40, 940, G.FG_SUB), 540, 1180 + 20 * (1 - q), alpha=q)
 
 
 # ======================================================================= end card
@@ -842,7 +961,7 @@ class EndCard(Scene):
         lc = self.ctx.logo_card()
         if lc is not None:
             ly = 560 + (300 - lc.size[1]) / 2 + 80
-            sh_, pad = shadow(lc.size[0], lc.size[1], 36, 30, 0.55)
+            sh_, pad = shadow(lc.size[0], lc.size[1], G.corner(36), 30, 0.55)
             s = 0.85 + 0.15 * spring(p)
             over_c(cv, sh_, 540, ly + 24, alpha=min(1, p * 2), scale=s)
             over_c(cv, lc, 540, ly, alpha=min(1, p * 2), scale=s)
@@ -861,11 +980,11 @@ class EndCard(Scene):
         url_pill(cv, self.get("url", self.ctx.domain), 540, 1190 + 30 * (1 - q3), a=q3, size=40)
         q4 = eo3(prog(u, 1.3, 1.8))
         if self.get("cta"):
-            cta = pill(self.get("cta") + "  →", size=40, fg=INK, bg=G.ACCENT2, dot=False, h=92, kind="bold")
+            cta = pill(self.get("cta") + "  →", size=40, fg=G.ON_FG, bg=G.ACCENT2, dot=False, h=92, kind="bold")
             pulse = 1 + 0.035 * math.sin(max(0, u - 1.8) * 5.0) * prog(u, 1.8, 2.2)
-            sh2, pad2 = shadow(cta.size[0], cta.size[1], 46, 22, 0.5, color=tuple(int(c * 0.3) for c in G.ACCENT))
+            sh2, pad2 = shadow(cta.size[0], cta.size[1], G.pill_radius(92), 22, 0.5, color=tuple(int(c * 0.3) for c in G.ACCENT))
             over_c(cv, sh2, 540, 1330 + 14, alpha=q4, scale=pulse)
             over_c(cv, cta, 540, 1330 + 30 * (1 - q4), alpha=q4, scale=pulse)
         q5 = eo3(prog(u, 1.6, 2.1))
         if self.get("contact"):
-            over_c(cv, fit_text(self.get("contact"), "semi", 30, 960, (210, 228, 245)), 540, 1450 + 20 * (1 - q5), alpha=q5)
+            over_c(cv, fit_text(self.get("contact"), "semi", 30, 960, G.FG_DIM), 540, 1450 + 20 * (1 - q5), alpha=q5)
