@@ -200,4 +200,4 @@ For a shot the tool doesn't have, you can write your own scene in Python: see [d
 
 ## Licences
 
-No licence has been chosen for this code yet, so all rights are reserved. The bundled Inter fonts are under the [SIL Open Font License](url2reel/reel/fonts/OFL-Inter.txt).
+url2reel is under the [MIT licence](LICENSE): use it, change it and share it, including commercially, as long as you keep the licence text with it. The bundled Inter fonts are separate, under the [SIL Open Font License](url2reel/reel/fonts/OFL-Inter.txt).
